@@ -86,6 +86,8 @@ const SRC={
  kidEs:"https://www.usccb.org/es/prayer-and-worship/sacraments-and-sacramentals/bereavement-and-funerals/gospel-acclamations-baptized-children",
  wed:{OT:"https://www.foryourmarriage.org/old-testament-readings/",NT:"https://www.foryourmarriage.org/new-testament-readings/",PS:"https://www.foryourmarriage.org/responsorial-psalms/",GO:"https://www.foryourmarriage.org/gospel-readings/"}
 };
+// Replace the placeholder subdomain after the Cloudflare Worker is deployed.
+const RELAY_URL="https://textus-relay.textus.workers.dev/?url=";
 const PROXIES=[
  u=>["https://api.allorigins.win/raw?url="+encodeURIComponent(u),t=>t],
  u=>["https://api.allorigins.win/get?url="+encodeURIComponent(u),t=>JSON.parse(t).contents],
@@ -93,12 +95,15 @@ const PROXIES=[
  u=>["https://thingproxy.freeboard.io/fetch/"+u,t=>t],
  u=>["https://corsproxy.io/?url="+encodeURIComponent(u),t=>t]
 ];
-// Live fetch: races public CORS proxies; a response only counts if it contains the expected USCCB markup.
+// Live fetch: try the Cloudflare relay first, then race public CORS proxies.
+// A response only counts if it contains the expected USCCB markup.
+function fetchMarked(pu,ex,marker){
+  const c=new AbortController(),to=setTimeout(()=>c.abort(),15000);
+  return fetch(pu,{cache:"no-store",signal:c.signal}).then(r=>{if(!r.ok)throw 0;return r.text()}).then(t=>{clearTimeout(to);t=ex(t);if(!t||t.indexOf(marker)<0)throw 0;return t}).catch(e=>{clearTimeout(to);throw e});
+}
 function live(url,marker){
-  return Promise.any(PROXIES.map(p=>{
-    const [pu,ex]=p(url),c=new AbortController(),to=setTimeout(()=>c.abort(),15000);
-    return fetch(pu,{cache:"no-store",signal:c.signal}).then(r=>{if(!r.ok)throw 0;return r.text()}).then(t=>{clearTimeout(to);t=ex(t);if(!t||t.indexOf(marker)<0)throw 0;return t}).catch(e=>{clearTimeout(to);throw e});
-  }));
+  const relay=RELAY_URL&&!RELAY_URL.includes("<subdomain>")?fetchMarked(RELAY_URL+encodeURIComponent(url),t=>t,marker):Promise.reject(0);
+  return relay.catch(()=>Promise.any(PROXIES.map(p=>{const [pu,ex]=p(url);return fetchMarked(pu,ex,marker);})));
 }
 // Sanitizer: keeps USCCB's own markup (paragraphs, line breaks, emphasis), strips everything else. Text is never altered.
 const OK=new Set(["P","BR","STRONG","EM","I","B","SPAN","SUP","SUB"]);
